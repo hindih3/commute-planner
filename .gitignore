@@ -37,5 +37,5 @@ build/
 .env.*
 
 ### Local-only files ###
-.claude/settings.local.json
+.claude/
 /tripupdates.pb
