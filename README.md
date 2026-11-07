@@ -48,6 +48,8 @@ GET /plans ─▶ PlanController ─▶ SegmentRepository ───────�
                     └─▶ Planner ─▶ LiveFirstDepartureSource
                                      ├─ departure in the next ~45 min ─▶ CtaClient ─▶ CTA live predictions
                                      └─ otherwise, or no prediction  ─▶ JdbcDepartureSource ─▶ Postgres: CTA schedule
+
+GET /trips/home ─▶ HomeTripController ─▶ HomeTripPlanner ─▶ next Metra train ─▶ Planner (deadline = that train)
 ```
 
 - **Routes are a tree of segments.** Each row in `segment` is one step (a walk,
@@ -63,6 +65,10 @@ GET /plans ─▶ PlanController ─▶ SegmentRepository ───────�
   CTA for predictions when you're planning for right now. It falls back to
   `JdbcDepartureSource`, CTA's published weekday schedule stored in Postgres,
   for later trips, when there's no prediction, or when CTA is unreachable.
+- **`HomeTripPlanner`** saves typing a deadline on the way home. It takes the
+  Metra SouthWest Service trains leaving Union Station in order and runs the
+  planner with each one (minus a 1-minute buffer) as the deadline, until a
+  train has at least one route that makes it.
 
 ## Running it
 
@@ -138,6 +144,30 @@ parameter is a `400`. An empty array means nothing makes the deadline.
 For a bus or train leg, `departs` is when the vehicle leaves. A gap between one
 leg's `arrives` and the next leg's `departs` is time spent waiting at the stop.
 
+### `GET /trips/home`
+
+The trip home without a deadline: the first Metra SouthWest Service train you
+can make from Union Station, and the routes that get you there at least a
+minute before it leaves.
+
+| Parameter | Required | Example | Meaning |
+|-----------|----------|---------|---------|
+| `start`   | yes      | `16:20` | When you leave class |
+| `count`   | no       | `2`     | How many trains to return (default `1`) |
+
+Returns a JSON array of trips, earliest train first. Each trip's `plans` are
+in the same format as `GET /plans`. An empty array means there's no train left
+today that you can make. A missing or unreadable `start` is a `400`.
+
+```json
+[
+  {
+    "train": "16:42:00",
+    "plans": [ { "legs": [ ... ], "arrival": "16:38:00" } ]
+  }
+]
+```
+
 ## Configuration
 
 Set in `src/main/resources/application.properties`:
@@ -158,10 +188,13 @@ The schema and data are Flyway migrations in `src/main/resources/db/migration/`:
 | `V2__cta_weekday_schedule.sql` | CTA's weekday schedule at the four stops toward campus, plus each stop's `cta_stop_id` |
 | `V3__return_trip.sql` | The `commute` column, the route tree home, its three stops and their schedule |
 | `V4__cdrlc_timings.sql` | Walk times checked against the destination, CDRLC at 900 W Taylor, and the 157 home boarding right outside it |
+| `V5__metra_sws_departures.sql` | Union Station as a Metra stop, and the weekday outbound SouthWest Service trains leaving it |
+| `V6__drop_sws_express.sql` | Removes the 4:27 PM express, which skips my station |
 
-The schedule comes from CTA's GTFS feed published 2026-09-14 (valid through
-2026-11-30), using the Tuesday-Friday weekday timetable. Applied migrations
-are never edited, so changes go in a new `V<n>__...sql`.
+The CTA schedule comes from CTA's GTFS feed published 2026-09-14 (valid through
+2026-11-30), using the Tuesday-Friday weekday timetable. The Metra trains come
+from Metra's SouthWest Service PDF timetable (generated 2026-11-05). Applied
+migrations are never edited, so changes go in a new `V<n>__...sql`.
 
 ## Tests
 
@@ -171,12 +204,13 @@ are never edited, so changes go in a new `V<n>__...sql`.
 
 The tests need the Postgres container running. None of them call CTA:
 
-- `PlannerTest` and `LiveFirstDepartureSourceTest` are plain unit tests, with a
-  lambda or Mockito standing in for the departure source and CTA.
+- `PlannerTest`, `HomeTripPlannerTest` and `LiveFirstDepartureSourceTest` are
+  plain unit tests, with a lambda or Mockito standing in for the departure
+  source, the database and CTA.
 - `CtaClientTest` uses a fake CTA server (`MockRestServiceServer`) with trimmed
   real responses.
-- The repository and `PlanControllerTest` tests start the whole app against
-  Postgres, with live data turned off.
+- The repository tests, `PlanControllerTest` and `HomeTripControllerTest`
+  start the whole app against Postgres, with live data turned off.
 
 ## Project layout
 
@@ -185,14 +219,16 @@ src/main/java/io/github/hindih3/commuteplanner/
 ├── CommutePlannerApplication.java    entry point, Clock bean
 └── planner/
     ├── Planner.java                  depth-first search over the segment tree
-    ├── Segment, Leg, Plan, Mode, Commute    records and enums
+    ├── HomeTripPlanner.java          first Metra train you can make, and the routes to it
+    ├── Segment, Leg, Plan, HomeTrip, Mode, Commute    records and enums
     ├── DepartureSource.java          "when's the next departure?" interface
     ├── LiveFirstDepartureSource.java live predictions first, schedule fallback (@Primary)
     ├── JdbcDepartureSource.java      the schedule, from Postgres
     ├── CtaClient.java                Bus Tracker and Train Tracker calls
     ├── SegmentRepository.java        loads one commute's tree
     ├── StopRepository.java           our stop id -> CTA stop id
-    └── PlanController.java           GET /plans
+    ├── PlanController.java           GET /plans
+    └── HomeTripController.java       GET /trips/home
 ```
 
 ## Known limitations
@@ -204,16 +240,20 @@ src/main/java/io/github/hindih3/commuteplanner/
   This is also not a big deal for me because I don't have classes at midnight 
   (thankfully)
 - The schedule currently expires 2026-11-30 and is refreshed by hand.
+- The Metra trains are typed in by hand from Metra's PDF, so a Metra schedule
+  change means a new migration.
 - Plans don't say which departures are live and which come from the schedule.
 - The database-backed tests expect today's CTA timetable.
 
 ## Related
 
-- **[commute-bot](https://github.com/hindih3/commute-bot)**: a Discord bot that calls `GET /plans`.
-  `/commute deadline: 9:00 [direction: home]` replies with the best routes
-  leaving right now.
+- **[commute-bot](https://github.com/hindih3/commute-bot)**: a Discord bot that calls `GET /plans`
+  and `GET /trips/home`. `/commute deadline: 9:00 [direction: home]` replies
+  with the best routes leaving right now. `/commute direction: home` with no
+  deadline finds the next Metra train you can make.
 
 ---
 
 Transit data from the Chicago Transit Authority (GTFS feed, Bus Tracker and
-Train Tracker APIs). This project isn't affiliated with or endorsed by CTA.
+Train Tracker APIs) and Metra (SouthWest Service timetable). This project isn't
+affiliated with or endorsed by CTA or Metra.
