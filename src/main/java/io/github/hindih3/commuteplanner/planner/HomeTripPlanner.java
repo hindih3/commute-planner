@@ -13,6 +13,9 @@ public class HomeTripPlanner {
     // Where the train home leaves from: line and stop id from V5.
     static final String METRA_LINE = "SWS";
     static final int UNION_STATION_STOP = 8;
+    // Be on the platform at least this many minutes before the train leaves. The last
+    // walk of every route home already includes getting through the station (V3).
+    static final int METRA_BUFFER_MINUTES = 1;
 
     private final SegmentRepository segments;
     private final Planner planner;
@@ -38,7 +41,8 @@ public class HomeTripPlanner {
             if (train.isEmpty()) {
                 break; // no more trains today
             }
-            List<Plan> plans = planner.plan(tree, leaveAt, train.get());
+            LocalTime deadline = train.get().minusMinutes(METRA_BUFFER_MINUTES);
+            List<Plan> plans = planner.plan(tree, leaveAt, deadline);
             if (!plans.isEmpty()) {
                 trips.add(new HomeTrip(train.get(), plans));
             }
