@@ -207,17 +207,9 @@ src/main/java/io/github/hindih3/commuteplanner/
 - Plans don't say which departures are live and which come from the schedule.
 - The database-backed tests expect today's CTA timetable.
 
-## Roadmap
-
-- A scheduled importer that refreshes the timetable from CTA's GTFS feed
-- Tests on their own data instead of the real timetable
-- A `live` flag on each leg
-- Deadlines without typing them: the next Metra train you can make (going
-  home) or the next class (going to campus)
-
 ## Related
 
-- **commute-bot**: a Discord bot that calls `GET /plans`.
+- **[commute-bot](https://github.com/hindih3/commute-bot)**: a Discord bot that calls `GET /plans`.
   `/commute deadline: 9:00 [direction: home]` replies with the best routes
   leaving right now.
 
