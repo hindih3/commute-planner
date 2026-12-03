@@ -1,0 +1,4 @@
+POST http://localhost:8080/ask
+Content-Type: application/json
+
+{"question": "I get out at 4:30, which train can I make?"}
